@@ -22,7 +22,6 @@ import numpy as np
 import scipy.sparse as sp
 from typing import Union, Tuple, Optional
 from basis import create_emitter_mode_operators, get_creation_operators
-from numpy import dtype, ndarray
 
 
 # ----------------------------------------------------------------------------
@@ -128,13 +127,11 @@ def create_hamiltonian_free(
 
     if sigma_ops is None and mode_ops is None:
         # Get truncated operators in the requested format
-        sigma_ops, mode_ops, _, dim = create_emitter_mode_operators(N, K, M, sparse=sparse)
+        sigma_ops, mode_ops = create_emitter_mode_operators(N, K, M, sparse=sparse)
         use_sparse = sparse
     else:
         use_sparse = sparse or _is_sparse_stack(sigma_ops if sigma_ops is not None else mode_ops)
-        dim = (sigma_ops if sigma_ops is not None else mode_ops).shape[-1] \
-            if not use_sparse else \
-            (sigma_ops if sigma_ops is not None else mode_ops)[0].shape[0]
+    dim = (sigma_ops if sigma_ops is not None else mode_ops)[0].shape[0]
 
     if use_sparse:
         # Accumulate sparse weighted sums: never densified.
@@ -232,7 +229,7 @@ def create_hamiltonian_coupling(
     J_herm = J_matrix + J_matrix.conj().T
 
     if sigma_ops is None and mode_ops is None:
-        sigma_ops, mode_ops, basis, dim = create_emitter_mode_operators(N, K, M, sparse=sparse)
+        sigma_ops, mode_ops = create_emitter_mode_operators(N, K, M, sparse=sparse)
         use_sparse = sparse
     else:
         use_sparse = sparse or _is_sparse_stack(sigma_ops if sigma_ops is not None else mode_ops)
@@ -315,7 +312,7 @@ def precompute_interaction_operators(
                       compute_exchange_ops is True, else None
     """
     if sigma_ops is None and mode_ops is None:
-        sigma_ops, mode_ops, _, dim = create_emitter_mode_operators(N, K, M, sparse=sparse)
+        sigma_ops, mode_ops = create_emitter_mode_operators(N, K, M, sparse=sparse)
         use_sparse = sparse
     else:
         use_sparse = sparse or _is_sparse_stack(sigma_ops if sigma_ops is not None else mode_ops)
@@ -498,7 +495,7 @@ def main():
                     [0.0, 0.1, 0.0]])
 
     # Dense reference
-    sigma_d, mode_d, basis, dim = create_emitter_mode_operators(N, K, M)
+    sigma_d, mode_d = create_emitter_mode_operators(N, K, M)
     H_free_d = create_hamiltonian_free(N, K, M, omega_e, omega_m,
                                        sigma_ops=sigma_d, mode_ops=mode_d)
     H_coup_d = create_hamiltonian_coupling(N, K, M, omega_e, omega_m, J,
@@ -528,7 +525,7 @@ def main():
         assert herm_ok, f"sparse {name} is not Hermitian"
 
     # Auto-detection: passing sparse operators must also yield sparse output
-    sigma_s, mode_s, _, _ = create_emitter_mode_operators(N, K, M, sparse=True)
+    sigma_s, mode_s = create_emitter_mode_operators(N, K, M, sparse=True)
     H_auto = create_hamiltonian_coupling(N, K, M, omega_e, omega_m, J,
                                          sigma_ops=sigma_s, mode_ops=mode_s)
     assert sp.issparse(H_auto) and np.allclose(H_auto.toarray(), H_coup_d)

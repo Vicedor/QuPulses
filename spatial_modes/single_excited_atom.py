@@ -1,15 +1,17 @@
 import numpy as np
 import matplotlib.pyplot as plt
+import time
 
-from basis import create_emitter_mode_initial_state, create_emitter_mode_operators, get_creation_operators
+from basis import (create_emitter_mode_initial_state, create_emitter_mode_operators, get_creation_operators,
+                   emitter_mode_basis, create_truncated_operators, create_truncated_operators2)
 from hamiltonian import create_hamiltonian_interaction, create_hamiltonian_coupling, precompute_interaction_operators
 from time_evolution import solve_schr_eq, expectation_values
 from spherical_modes import SphericalKGrid, m_to_inv_ev
 
 N = 1
-N_k = 10
-N_theta = 16
-N_phi = 32
+N_k = 41
+N_theta = 8
+N_phi = 16
 N_pol = 2
 K = N_k * N_theta * N_phi * N_pol
 M = 1
@@ -17,7 +19,7 @@ M = 1
 # Natural units, dimensionless test problem
 L = 1
 w0 = 1.0                     # transition frequency (eV)
-d = 1.0                      # dipole moment (natural units)
+d = 0.1                      # dipole moment (natural units)
 Gamma = w0**3 * d**2 / (3 * np.pi)   # ~0.106 eV  <- analytic target rate
 
 frac = 5 * Gamma             # half-bandwidth: five linewidths
@@ -29,6 +31,8 @@ g = SphericalKGrid(m_to_inv_ev(L), N_k,
                    N_theta=N_theta, N_phi=N_phi, angular="gauss",
                    omega_ref=w0)             # interaction picture
 
+print(g.detuning)
+print(g.omega)
 pols = g.pols
 w0_ref = w0 - g.omega_ref
 weight = g.cell_volume / (2 * np.pi) ** 3  # Without L in SphericalKGrid, since it is in wrong units compared to
@@ -45,23 +49,56 @@ times = np.linspace(0, T, nT)
 
 
 def main():
-    sigma_ops, mode_ops, basis, dimension = create_emitter_mode_operators(N, K, M, sparse=True)
+    basis, index = emitter_mode_basis(N, K, M)
+    excitations = [1] * N + [M] * K
+    x0 = time.time()
+    #create_truncated_operators(excitations, M, sparse=True, basis=basis, index=index)
+    x1 = time.time()
+    #create_truncated_operators2(excitations, M, sparse=True, basis=basis, index=index)
+    x2 = time.time()
+
+    print('x1 - x0:', x1 - x0)
+    print('x2 - x1:', x2 - x1)
+
+    t00 = time.time()
+    basis, index = emitter_mode_basis(N, K, M)
+    t0 = time.time()
+    sigma_ops, mode_ops = create_emitter_mode_operators(N, K, M, sparse=True, basis=basis, index=index)  # 10 seconds
+    t1 = time.time()
     sigma_dag_ops = get_creation_operators(sigma_ops)
-    mode_dag_ops = get_creation_operators(mode_ops)
+    t2 = time.time()
 
-    H0 = create_hamiltonian_coupling(N, K, M, w0_ref, detuning, J, sigma_ops=sigma_ops, mode_ops=mode_ops)
+    H0 = create_hamiltonian_coupling(N, K, M, w0_ref, detuning, J, sigma_ops=sigma_ops, mode_ops=mode_ops)  # 10 seconds
+    t3 = time.time()
     jump_ops, _ = precompute_interaction_operators(N, K, M, compute_exchange_ops=False,
-                                                   sigma_ops=sigma_ops, mode_ops=mode_ops)
-    H_int = create_hamiltonian_interaction(f_t=F, g_t=None, jump_ops=jump_ops, exchange_ops=None)
+                                                   sigma_ops=sigma_ops, mode_ops=mode_ops)  # 6 seconds
+    t4 = time.time()
+    H_int = create_hamiltonian_interaction(f_t=F, g_t=None, jump_ops=jump_ops, exchange_ops=None)  # 5 seconds
+    t5 = time.time()
 
-    psi0 = create_emitter_mode_initial_state(N, K, M, [0], [0] * K)
+    psi0 = create_emitter_mode_initial_state(N, K, M, [0], [0] * K, basis=basis, index=index)
+    t6 = time.time()
     psis = solve_schr_eq(psi0, H0 + H_int, times, progress=True)
+    t7 = time.time()
 
     exp_ops = []
     for i, op in enumerate(sigma_ops):
         exp_ops.append(sigma_dag_ops[i] @ op)
+    t8 = time.time()
 
     exp_vals = expectation_values(psis, times, exp_ops)
+    t9 = time.time()
+
+    print('t0 - t00:', t0 - t00)
+    print('t1 - t0:', t1 - t0)
+    print('t2 - t1:', t2 - t1)
+    print('t3 - t2:', t3 - t2)
+    print('t4 - t3:', t4 - t3)
+    print('t5 - t4:', t5 - t4)
+    print('t6 - t5:', t6 - t5)
+    print('t7 - t6:', t7 - t6)
+    print('t8 - t7:', t8 - t7)
+    print('t9 - t8:', t9 - t8)
 
     plt.figure()
     exp_val = exp_vals[:, 0]

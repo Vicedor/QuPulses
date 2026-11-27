@@ -164,7 +164,6 @@ class SphericalKGrid:
         self.pols = np.empty_like(self.kvec)
         self.pols[self.pol == 0] = e_theta[self.pol == 0]
         self.pols[self.pol == 1] = e_phi[self.pol == 1]
-        #self.pols = np.stack([e_theta, e_phi], axis=1)                   # (Nmodes, 2, 3)
 
         # ---- self-checks on the quadrature ----------------------------------
         assert np.all(self.weight > 0), "non-positive quadrature weight"

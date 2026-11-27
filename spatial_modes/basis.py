@@ -14,17 +14,22 @@ implementation is unchanged and remains the default.
 import numpy as np
 import scipy.sparse as sp
 from scipy.sparse import csr_matrix, kron
-from typing import Dict, List, Tuple, Sequence
+from typing import Dict, List, Tuple, Sequence, Optional
 import functools
+import time
 
 
 def main():
     excitations = [1, 2, 3]
     max_excitations = 3
 
-    basis = truncated_basis(excitations, max_excitations)
+    basis, index = truncated_basis(excitations, max_excitations)
     ops = create_truncated_operators(excitations, max_excitations)
     ops_sparse = create_truncated_operators(excitations, max_excitations, sparse=True)
+    ops_sparse2 = create_truncated_operators2(excitations, max_excitations, sparse=True)
+
+    for i in range(len(ops_sparse)):
+        assert np.allclose(ops_sparse[i].toarray(), ops_sparse2[i].toarray())
 
     full_dim = int(np.prod([e + 1 for e in excitations]))
 
@@ -85,7 +90,8 @@ def main():
 
     print(f"Setup: N={N} emitters, K={K} mode(s), M={M} max excitations\n")
 
-    sigma_ops, mode_ops, basis, dim = create_emitter_mode_operators(N, K, M)
+    sigma_ops, mode_ops = create_emitter_mode_operators(N, K, M)
+    dim = (sigma_ops if sigma_ops is not None else mode_ops)[0].shape[0]
 
     print(f"Basis states ({dim} total):")
     for k, state in enumerate(basis):
@@ -119,9 +125,9 @@ def main():
     assert np.isclose(amp, 1.0)
 
     # Same demo in sparse form, verifying agreement with the dense result.
-    sigma_ops_s, mode_ops_s, basis_s, dim_s = create_emitter_mode_operators(
-        N, K, M, sparse=True)
-    assert basis_s == basis and dim_s == dim
+    sigma_ops_s, mode_ops_s = create_emitter_mode_operators(N, K, M, sparse=True)
+    dim_s = (sigma_ops_s if sigma_ops_s is not None else mode_ops_s)[0].shape[0]
+    assert dim_s == dim
     for op, op_s in list(zip(sigma_ops, sigma_ops_s)) + list(zip(mode_ops, mode_ops_s)):
         assert np.allclose(op, op_s.toarray()), \
             "sparse emitter/mode operator disagrees with dense operator"
@@ -131,7 +137,9 @@ def main():
 def create_initial_state(
     excitations: List[int],
     max_excitations: int,
-    occupations: Sequence[int]
+    occupations: Sequence[int],
+    basis: Optional[List[Tuple[int, ...]]] = None,
+    index: Optional[Dict[Tuple[int, ...], int]] = None,
 ) -> np.ndarray:
     """
     Create an initial state vector in the truncated basis.
@@ -151,6 +159,9 @@ def create_initial_state(
         max_excitations: Maximum number of excitations in total
         occupations: Desired occupation numbers, one entry per site. Site
                      ordering matches the excitations list.
+        basis: List of the basis states, output of truncated_basis.
+        index: Dictionary mapping (site, occupation) to site index,
+                   output of truncated_basis.
 
     Returns:
         State vector of length dim (the truncated Hilbert space dimension),
@@ -195,11 +206,11 @@ def create_initial_state(
         )
 
     # The state is admissible: locate it in the truncated basis
-    basis = truncated_basis(excitations, max_excitations)
-    index_map = {state: k for k, state in enumerate(basis)}
+    if basis is None:
+        basis, index = truncated_basis(excitations, max_excitations)
 
     psi = np.zeros(len(basis), dtype=complex)
-    psi[index_map[occ]] = 1.0
+    psi[index[occ]] = 1.0
     return psi
 
 
@@ -208,7 +219,9 @@ def create_emitter_mode_initial_state(
     K: int,
     M: int,
     emitter_excited: Sequence[int],
-    mode_photons: Sequence[int]
+    mode_photons: Sequence[int],
+    basis: Optional[List[Tuple[int, ...]]] = None,
+    index: Optional[Dict[Tuple[int, ...], int]] = None,
 ) -> np.ndarray:
     """
     Initial state for the emitter+mode system, with a user-friendly interface.
@@ -225,6 +238,9 @@ def create_emitter_mode_initial_state(
                          Indices run from 0 to N-1.
         mode_photons: Photon number for each mode, one entry of size K
                       (entry k is the initial occupation of mode k).
+        basis: List of the basis states, output of truncated_basis.
+        index: Dictionary mapping (site, occupation) to site index,
+                   output of truncated_basis.
 
     Returns:
         State vector of length dim in the truncated basis (same ordering as
@@ -253,7 +269,7 @@ def create_emitter_mode_initial_state(
     occupations = emitter_occ + [int(n) for n in mode_photons]
     excitations = [1] * N + [M] * K
 
-    return create_initial_state(excitations, M, occupations)
+    return create_initial_state(excitations, M, occupations, basis=basis, index=index)
 
 
 def identity(max_excitations: int, sparse: bool = False):
@@ -302,7 +318,7 @@ def create_operators(excitations: List[int]) -> List[csr_matrix]:
 
 
 def truncated_basis(excitations: List[int],
-                    max_excitations: int) -> List[Tuple[int, ...]]:
+                    max_excitations: int) -> Tuple[List[Tuple[int, ...]], Dict[Tuple[int, ...], int]]:
     """
     Enumerate the basis states of the truncated Hilbert space.
 
@@ -327,46 +343,101 @@ def truncated_basis(excitations: List[int],
 
     Returns:
         List of occupation-number tuples, one per basis state
+        Dict of state-tuple to index in basis
     """
     num_sites = len(excitations)
     if num_sites == 0:
         return [()]
+    if max_excitations < 0:
+        raise ValueError("max_excitations must be non-negative")
+    if any(e < 1 for e in excitations):
+        raise ValueError("every entry of excitations must be greater than zero")
 
-    states: List[Tuple[int, ...]] = []
-    current: List[int] = []
+    M = int(max_excitations)
+    caps = np.asarray(excitations, dtype=np.int64)
 
-    # Each stack frame is (site, remaining budget, next occupation n to try).
-    # Invariant: every non-root frame on the stack owns exactly one entry in
-    # `current` -- the occupation it appended for its most recently tried n.
-    stack: List[Tuple[int, int, int]] = [(0, max_excitations, 0)]
+    # ---- counting DP: C[j][q] = ways to fill sites j..N-1 with total <= q --
+    C = np.zeros((num_sites + 1, M + 1), dtype=np.int64)
+    C[num_sites, :] = 1
+    q = np.arange(M + 1)
+    for j in range(num_sites - 1, -1, -1):
+        cap = int(caps[j])
+        S = np.cumsum(C[j + 1])
+        Cj = S.copy()
+        cut = q - cap - 1
+        mask = cut >= 0
+        Cj[mask] -= S[cut[mask]]
+        C[j] = Cj
 
-    while stack:
-        site, remaining, n = stack[-1]
+    dim_lex = int(C[0, M])
+    dtype = np.int16 if M < 32768 else np.int64
+    A = np.zeros((dim_lex, num_sites), dtype=dtype)
 
-        # Exhausted all admissible occupations for this site: backtrack.
-        local_max = min(excitations[site], remaining)
-        if n > local_max:
-            stack.pop()
-            if stack:                # remove the popped frame's entry
-                current.pop()
-            continue
+    Rs = np.full(1, M, dtype=np.int64)
 
-        # Record that this site will try n + 1 next time it is revisited,
-        # and enter this site's current occupation.
-        stack[-1] = (site, remaining, n + 1)
-        current.append(n)
+    for j in range(num_sites):
+        cap = int(caps[j])
+        L = np.minimum(cap, Rs) + 1                # children per block
 
-        if site + 1 == num_sites:
-            # Leaf: record the complete occupation tuple, then withdraw the
-            # entry so the same frame can try its next candidate cleanly.
-            states.append(tuple(current))
-            current.pop()
-        else:
-            # Descend to the next site with the reduced budget.
-            stack.append((site + 1, remaining - n, 0))
+        child_R = Rs.repeat(L)
+        n_children = int(L.sum())
+        block_offsets = np.concatenate(([0], np.cumsum(L)[:-1]))
+        child_n = np.arange(n_children) - block_offsets.repeat(L)
 
-    states.sort(key=lambda s: (sum(s), s))
-    return states
+        sizes = C[j + 1][child_R - child_n]        # rows owned by each child
+
+        A[:, j] = np.repeat(child_n, sizes)
+        Rs = child_R - child_n
+
+    # ---- validation --------------------------------------------------------
+    assert np.all((A >= 0) & (A <= caps[None, :])), \
+        "truncated_basis: out-of-range occupation entries"
+    totals = A.sum(axis=1, dtype=np.int64)
+    order = np.argsort(totals, kind="stable")
+    A = A[order]
+
+    states = list(map(tuple, A.tolist()))
+    assert len(set(states)) == len(states), \
+        "truncated_basis: duplicate states -- row coverage was incomplete"
+
+    index: Dict[Tuple[int, ...], int] = {state: k for k, state in enumerate(states)}
+    return states, index
+
+def emitter_mode_basis(
+    N: int,
+    K: int,
+    M: int,
+) -> Tuple[List[Tuple[int, ...]], Dict[Tuple[int, ...], int]]:
+    """
+    Enumerate the basis states of the truncated Hilbert space of
+    N emitters and M bosonic modes sharing M excitations.
+
+    A basis state is a tuple (n_0, n_1, ..., n_{N-1}) of occupation numbers
+    satisfying
+
+        0 <= n_i <= excitations[i]        for every site i
+        sum_i n_i <= max_excitations      at most maximum excitations across whole chain
+
+    The states are returned sorted by total excitation number and then
+    lexicographically, so the ground state is first and each fixed-total-
+    excitation manifold occupies a contiguous block of indices. That block
+    structure is convenient later when assembling or block-diagonalising a
+    Hamiltonian.
+
+    Iterative (explicit-stack) implementation of the same depth-first walk,
+    so it does not hit Python's recursion limit for large numbers of sites.
+
+    Args:
+        N: Number of two-level emitters
+        K: Number of bosonic modes
+        M: Total number of excitations they share between them
+
+    Returns:
+        List of occupation-number tuples, one per basis state
+        Dict of state-tuple to index in basis
+    """
+    excitations = [1] * N + [M] * K
+    return truncated_basis(excitations, M)
 
 
 def full_space_index(state: Tuple[int, ...], excitations: List[int]) -> int:
@@ -392,7 +463,10 @@ def full_space_index(state: Tuple[int, ...], excitations: List[int]) -> int:
 
 def create_truncated_operators(excitations: List[int],
                                max_excitations: int,
-                               sparse: bool = False):
+                               sparse: bool = False,
+                               basis: Optional[List[Tuple[int, ...]]] = None,
+                               index: Optional[Dict[Tuple[int, ...], int]] = None,
+                               ):
     """
     Create array of annihilation operators for all modes.
 
@@ -424,6 +498,9 @@ def create_truncated_operators(excitations: List[int],
         sparse: If True, return scipy.sparse.csr_matrix operators in a list;
                 if False (default), return a dense numpy array of shape
                 (num_sites, dim, dim) as before.
+        basis: List of the basis states, output of truncated_basis.
+        index: Dictionary mapping (site, occupation) to site index,
+               output of truncated_basis.
 
     Returns:
         Dense: numpy array of dimension (N, dim, dim) with annihilation
@@ -441,15 +518,18 @@ def create_truncated_operators(excitations: List[int],
     if any(e < 1 for e in excitations):
         raise ValueError("every entry of excitations must be greater than zero")
 
-    basis = truncated_basis(excitations, max_excitations)
-    index: Dict[Tuple[int, ...], int] = {state: k for k, state in enumerate(basis)}
+    x0 = time.time()
+    if basis is None:
+        basis, index = truncated_basis(excitations, max_excitations)
+    x1 = time.time()
 
     dim = len(basis)
     num_sites = len(excitations)
 
     if sparse:
         ops_list: List[csr_matrix] = []
-        for i in range(num_sites):
+        x2 = time.time()
+        for i in range(num_sites):  # 14 seconds
             rows: List[int] = []
             cols: List[int] = []
             data: List[float] = []
@@ -469,6 +549,118 @@ def create_truncated_operators(excitations: List[int],
                 csr_matrix((data, (rows, cols)),
                            shape=(dim, dim), dtype=complex)
             )
+        x3 = time.time()
+        print('x1 - x0:', x1 - x0)
+        print('x2 - x1:', x2 - x1)
+        print('x3 - x2:', x3 - x2)
+
+        return ops_list
+
+    annihilation_arr: np.ndarray = np.empty((num_sites, dim, dim), dtype=complex)
+
+    for i in range(num_sites):
+        op = np.zeros((dim, dim), dtype=complex)
+
+        for col, state in enumerate(basis):
+            n_i = state[i]
+            if n_i == 0:
+                continue  # a_i |...> = 0, column stays empty
+
+            lowered = list(state)
+            lowered[i] -= 1
+            # Guaranteed to be in the basis: total occupation decreased by one and the local cutoff is still satisfied.
+            row = index[tuple(lowered)]
+            op[row, col] = np.sqrt(n_i)
+
+        annihilation_arr[i, :, :] = op
+
+    return annihilation_arr
+
+
+def create_truncated_operators2(excitations: List[int],
+                               max_excitations: int,
+                               sparse: bool = False,
+                               basis: Optional[List[Tuple[int, ...]]] = None,
+                               index: Optional[Dict[Tuple[int, ...], int]] = None,
+                               ):
+    """
+    Create array of annihilation operators for all modes.
+
+    Each operator acts on the truncated Hilbert space. The Hilbert space is
+    truncated to a maximum number of excitations.
+
+    The basis ordering is exactly the one returned by
+    truncated_basis(excitations, max_excitations), so the returned matrices can
+    be combined directly with vectors expressed in that basis.
+
+    Matrix elements are
+        <m| a_i |n> = sqrt(n_i)   if m = n - e_i,
+                     = 0          otherwise,
+    where e_i is the unit vector in direction i.
+
+    Note that no information is lost by truncating an annihilation operator:
+    removing an excitation can only lower the total occupation, so a_i maps the
+    truncated space into itself. (Creation operators, by contrast, would map
+    states at the top of the budget out of the space and would need care.)
+
+    With ``sparse=True`` each operator is built directly as a CSR matrix from
+    its nonzero matrix elements; nothing is ever densified, so this is the
+    route to use when the number of sites (emitters + modes) is large. The
+    number of nonzeros per operator never exceeds the number of basis states.
+
+    Args:
+        excitations: List of the maximum excitations of each site
+        max_excitations: Maximum number of excitations in total
+        sparse: If True, return scipy.sparse.csr_matrix operators in a list;
+                if False (default), return a dense numpy array of shape
+                (num_sites, dim, dim) as before.
+        basis: List of the basis states, output of truncated_basis.
+        index: Dictionary mapping (site, occupation) to site index,
+               output of truncated_basis.
+
+    Returns:
+        Dense: numpy array of dimension (N, dim, dim) with annihilation
+               operators for site i, as first axis N, and (dim, dim) is size
+               of each operator.
+        Sparse: list of N scipy.sparse.csr_matrix operators of shape
+                (dim, dim). A list is used because sparse matrices cannot be
+                stacked in a single numpy array; ordinary Python slicing
+                (e.g. ops[:N]) still works.
+    """
+    if len(excitations) == 0:
+        raise ValueError("excitations must contain at least one site")
+    if max_excitations < 0:
+        raise ValueError("max_excitations must be non-negative")
+    if any(e < 1 for e in excitations):
+        raise ValueError("every entry of excitations must be greater than zero")
+
+    x0 = time.time()
+    if basis is None:
+        basis, index = truncated_basis(excitations, max_excitations)
+    x1 = time.time()
+
+    basis2 = np.asarray(basis)
+    dim = len(basis)
+    num_sites = len(excitations)
+
+    if sparse:
+        ops_list: List[csr_matrix] = []
+        x2 = time.time()
+        for i in range(num_sites):  # 14 seconds
+            cols: List[int] = list(np.ravel(np.argwhere(basis2[:, i] != 0)))
+            basis3 = basis2[cols, :].copy()
+            basis3[:, i] -= 1
+            rows = list(map(index.get, [tuple(basis3[i]) for i in range(basis3.shape[0])]))
+            data = list(np.sqrt(basis2[cols, i]))
+            ops_list.append(
+                csr_matrix((data, (rows, cols)),
+                           shape=(dim, dim), dtype=complex)
+            )
+        x3 = time.time()
+        print('x1 - x0:', x1 - x0)
+        print('x2 - x1:', x2 - x1)
+        print('x3 - x2:', x3 - x2)
+
         return ops_list
 
     annihilation_arr: np.ndarray = np.empty((num_sites, dim, dim), dtype=complex)
@@ -496,7 +688,9 @@ def create_emitter_mode_operators(
     N: int,
     K: int,
     M: int,
-    sparse: bool = False
+    sparse: bool = False,
+    basis: Optional[List[Tuple[int, ...]]] = None,
+    index: Optional[Dict[Tuple[int, ...], int]] = None,
 ) -> Tuple:
     """
     Create operators for N two-level emitters and K bosonic modes sharing
@@ -529,6 +723,9 @@ def create_emitter_mode_operators(
         M: Maximum total number of excitations (shared budget)
         sparse: If True, return sparse CSR operators (lists); if False
                 (default), return dense numpy arrays as before.
+        basis: List of the basis states, output of truncated_basis.
+        index: Dictionary mapping (site, occupation) to site index,
+               output of truncated_basis.
 
     Returns:
         Tuple containing:
@@ -558,7 +755,7 @@ def create_emitter_mode_operators(
     # by the global budget inside truncated_basis anyway).
     excitations = [1] * N + [M] * K
 
-    all_ops = create_truncated_operators(excitations, M, sparse=sparse)
+    all_ops = create_truncated_operators(excitations, M, sparse=sparse, basis=basis, index=index)  # 10 seconds
 
     if sparse:
         sigma_ops = all_ops[:N]
@@ -567,10 +764,7 @@ def create_emitter_mode_operators(
         sigma_ops = all_ops[:N, :, :]
         mode_ops = all_ops[N:, :, :]
 
-    basis = truncated_basis(excitations, M)
-    dimension = len(basis)
-
-    return sigma_ops, mode_ops, basis, dimension
+    return sigma_ops, mode_ops
 
 
 def get_creation_operators(annihilation_ops):
