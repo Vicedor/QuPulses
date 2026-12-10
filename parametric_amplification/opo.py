@@ -53,7 +53,7 @@ class OpticalParametricOscillator:
         self.F = lambda w: - num1(w) / denominator(w)             # times delta(w - w')
         self.G = lambda w: - np.conjugate(num2 / denominator(w))  # times delta(w + w'), so evaluate all product at -w
 
-    def get_fu_and_gu(self, omegas: np.ndarray, u: Callable[[float], complex])\
+    def get_fu_and_gu(self, u: Callable[[float], complex])\
             -> Tuple[float, float,
             Callable[[float | np.ndarray], complex | np.ndarray],
             Callable[[float | np.ndarray], complex | np.ndarray]]:
@@ -65,9 +65,6 @@ class OpticalParametricOscillator:
 
         Parameters
         ----------
-        omegas : np.ndarray
-            Array of frequencies to compute the numerical integral int dw |fu(w)|^2 and int dw |gu(w)|^2 to find
-            zeta_u and xi_u.
         u : callable[[float], complex]
             The input mode function.
 
@@ -81,18 +78,15 @@ class OpticalParametricOscillator:
         gu_temp = lambda omega: np.conjugate(self.G(omega)) * np.conjugate(u(- omega))
 
         # Find the norm of fu and gu and redefine the normalized functions
-        zeta_u = np.sqrt(overlap(fu_temp, fu_temp, omegas))
-        xi_u = np.sqrt(overlap(gu_temp, gu_temp, omegas))
+        zeta_u = np.sqrt(overlap(fu_temp, fu_temp))
+        xi_u = np.sqrt(overlap(gu_temp, gu_temp))
+
         fu = lambda omega: fu_temp(omega) / zeta_u
         gu = lambda omega: gu_temp(omega) / xi_u
 
         return zeta_u, xi_u, fu, gu
 
-    def get_fv_and_gv(
-            self,
-            omegas: np.ndarray,
-            v: Union[Callable[[float], complex], List[Callable[[float], complex]]]
-    ):
+    def get_fv_and_gv(self, v: Union[Callable[[float], complex], List[Callable[[float], complex]]]):
         """
         Computes the overlap of v (v1, v2) with F and G as defined in [2]:
 
@@ -101,9 +95,6 @@ class OpticalParametricOscillator:
 
         Parameters
         ----------
-        omegas : np.ndarray
-            Array of frequencies to compute the numerical integral int dw |fv(w)|^2 and int dw |gv(w)|^2 to find
-            zeta_v and xi_v.
         v : callable[[float], complex] | list[callable[[float], complex]]
             The input mode function(s). Accepts a mode function or a list of length 1 or 2 of mode functions, for the
             case of 1 or 2 output modes.
@@ -125,8 +116,8 @@ class OpticalParametricOscillator:
             gv_temp = lambda omega: self.G(omega) * np.conjugate(v(- omega))
 
             # Find the norm and normalize fv and gv
-            zeta_v = np.sqrt(overlap(fv_temp, fv_temp, omegas))
-            xi_v = np.sqrt(overlap(gv_temp, gv_temp, omegas))
+            zeta_v = np.sqrt(overlap(fv_temp, fv_temp))
+            xi_v = np.sqrt(overlap(gv_temp, gv_temp))
             fv = lambda omega: fv_temp(omega) / zeta_v
             gv = lambda omega: gv_temp(omega) / xi_v
 
@@ -142,10 +133,10 @@ class OpticalParametricOscillator:
             gv2_temp = lambda omega: np.conjugate(self.G(- omega)) * np.conjugate(v2(- omega))
 
             # Find the norms and normalize fvs and gvs
-            zeta_v1 = np.sqrt(overlap(fv1_temp, fv1_temp, omegas))
-            xi_v1 = np.sqrt(overlap(gv1_temp, gv1_temp, omegas))
-            zeta_v2 = np.sqrt(overlap(fv2_temp, fv2_temp, omegas))
-            xi_v2 = np.sqrt(overlap(gv2_temp, gv2_temp, omegas))
+            zeta_v1 = np.sqrt(overlap(fv1_temp, fv1_temp))
+            xi_v1 = np.sqrt(overlap(gv1_temp, gv1_temp))
+            zeta_v2 = np.sqrt(overlap(fv2_temp, fv2_temp))
+            xi_v2 = np.sqrt(overlap(gv2_temp, gv2_temp))
 
             fv1 = lambda omega: fv1_temp(omega) / zeta_v1
             gv1 = lambda omega: gv1_temp(omega) / xi_v1

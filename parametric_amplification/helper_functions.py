@@ -3,7 +3,7 @@ from scipy.integrate import quad
 from typing import Callable
 
 
-def overlap(f: Callable[[float], complex], g: Callable[[float], complex], xs: np.ndarray):
+def overlap(f: Callable[[float], complex], g: Callable[[float], complex]):
     """
     Compute the overlap integral <f|g> over an interval.
 
@@ -19,4 +19,4 @@ def overlap(f: Callable[[float], complex], g: Callable[[float], complex], xs: np
     complex
         The value of the integration of conj(f(x)) * g(x) over the interval.
     """
-    return quad(lambda omega: np.conjugate(f(omega)) * g(omega), xs[0], xs[-1], complex_func=True)[0]
+    return quad(lambda omega: np.conjugate(f(omega)) * g(omega), -np.inf, np.inf, complex_func=True)[0]

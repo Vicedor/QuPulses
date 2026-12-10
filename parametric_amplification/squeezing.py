@@ -80,22 +80,21 @@ def squeezed_coherent_state():
         return (alpha * audag - np.conjugate(alpha) * au).expm()
 
     # Initialize the squeezing system with the system parameters
-    ss = SqueezingSystem(f, M, u, fu, gu, zeta_u, xi_u, omegas)
+    ss = SqueezingSystem(f, M, u, fu, gu, zeta_u, xi_u)
 
     # Compute the output mode (only one when the input is a coherent state)
     v = ss.get_output_modes()[0]
 
     # Transform the output pulse by F and G
-    zeta_v, xi_v, fv, gv = opo.get_fv_and_gv(omegas, v)
+    zeta_v, xi_v, fv, gv = opo.get_fv_and_gv(v)
 
     # Copy of k, the length of the not normalized v, since it is needed for calculating the displacement vector
     # used in this special example, where the full functionality of the SqueezingSystem class is not used
     k = np.sqrt(alpha * np.conjugate(alpha) * (zeta_u ** 2 + xi_u ** 2)
-                + 2 * zeta_u * xi_u * np.real(alpha ** 2 * overlap(gu, fu, omegas)))
+                + 2 * zeta_u * xi_u * np.real(alpha ** 2 * overlap(gu, fu)))
 
     # Find the displacement vector
-    r = np.array([np.sqrt(2)*(2 * zeta_u * np.real(alpha * overlap(v, fu, omegas)) - alpha * np.conjugate(alpha) / k),
-                  0])
+    r = np.array([np.sqrt(2)*(2 * zeta_u * np.real(alpha * overlap(v, fu)) - alpha * np.conjugate(alpha) / k), 0])
 
     # Calculate the covariance matrix of the coherent state. Since the covariance matrix is the same as the vacuum
     # state, we can use the function that generates the vacuum state covariance matrix
@@ -151,13 +150,13 @@ def squeezed_cat_state():
         return (D + 1j * D.dag()) / np.sqrt(2)
 
     # Initialize the squeezing system with the system parameters
-    ss = SqueezingSystem(f, M, u, fu, gu, zeta_u, xi_u, omegas)
+    ss = SqueezingSystem(f, M, u, fu, gu, zeta_u, xi_u)
 
     # Compute the output mode (only one when the input is this type of cat state)
     v = ss.get_output_modes()[0]
 
     # Transform the output pulse by F and G
-    zeta_v, xi_v, fv, gv = opo.get_fv_and_gv(omegas, v)
+    zeta_v, xi_v, fv, gv = opo.get_fv_and_gv(v)
 
     # Obtain the full density matrix of the squeezed cat state
     rho_squeezed_cat_state = ss.get_squeezed_output_state(v, fv, gv, zeta_v, xi_v)
@@ -195,7 +194,7 @@ def squeezed_fock_state():
         return audag ** n / np.sqrt(factorial(n))
 
     # Initialize the squeezing system with the system parameters
-    ss = SqueezingSystem(f, M, u, fu, gu, zeta_u, xi_u, omegas)
+    ss = SqueezingSystem(f, M, u, fu, gu, zeta_u, xi_u)
 
     # Compute the output modes (two modes when the input is in a fock state)
     v1, v2 = ss.get_output_modes()
@@ -208,7 +207,7 @@ def squeezed_fock_state():
     plt.show()
 
     # Transform the output pulses by F and G
-    zeta_v1, xi_v1, zeta_v2, xi_v2, fv1, gv1, fv2, gv2 = opo.get_fv_and_gv(omegas, [v1, v2])
+    zeta_v1, xi_v1, zeta_v2, xi_v2, fv1, gv1, fv2, gv2 = opo.get_fv_and_gv([v1, v2])
 
     # Obtain the full density matrix of the squeezed fock state
     rho_squeezed_fock_state = ss.get_squeezed_output_state([v1, v2], [fv1, fv2], [gv1, gv2],
@@ -264,11 +263,9 @@ class SqueezingSystem:
             fu: Callable[[float | np.ndarray], complex | np.ndarray],
             gu: Callable[[float | np.ndarray], complex | np.ndarray],
             zeta_u: float,
-            xi_u: float,
-            freq: np.ndarray,
+            xi_u: float
     ):
         self.u = u
-        self.freq = freq
         self.fu, self.gu, self.zeta_u, self.xi_u = fu, gu, zeta_u, xi_u
         self.dim = dim
         self.f = f
@@ -304,7 +301,7 @@ class SqueezingSystem:
         For a general input state not obeying this condition (eq. 9 of ref. [1]) two callables [v1, v2] are returned.
         """
         # Overlap between gu and fu used in the calculation
-        gu_fu = overlap(self.gu, self.fu, self.freq)
+        gu_fu = overlap(self.gu, self.fu)
 
         # Single mode output mode (eq. 10 in [1])
         if self.is_single_mode:
@@ -399,8 +396,8 @@ class SqueezingSystem:
         """
         # Single mode case
         if self.is_single_mode:
-            fu_v = overlap(self.fu, v, self.freq)
-            v_gu = overlap(v, self.gu, self.freq)
+            fu_v = overlap(self.fu, v)
+            v_gu = overlap(v, self.gu)
             bv: qt.Qobj = qt.destroy(self.dim)
             # Eq. 16 of [1] without the h mode as it is irrelevant for the transformation
             au = self.zeta_u * fu_v * bv - self.xi_u * v_gu * bv.dag()
@@ -408,10 +405,10 @@ class SqueezingSystem:
         # Two mode case
         else:
             v1, v2 = v
-            fu_v1 = overlap(self.fu, v1, self.freq)
-            v1_gu = overlap(v1, self.gu, self.freq)
-            fu_v2 = overlap(self.fu, v2, self.freq)
-            v2_gu = overlap(v2, self.gu, self.freq)
+            fu_v1 = overlap(self.fu, v1)
+            v1_gu = overlap(v1, self.gu)
+            fu_v2 = overlap(self.fu, v2)
+            v2_gu = overlap(v2, self.gu)
             bv1 = qt.tensor(qt.destroy(self.dim), qt.qeye(self.dim))
             bv2 = qt.tensor(qt.qeye(self.dim), qt.destroy(self.dim))
             # Eq. 21 of [1]
@@ -496,8 +493,8 @@ class SqueezingSystem:
         """
         # The single mode case
         if self.is_single_mode:
-            fv_u = overlap(fv, self.u, self.freq)
-            u_gv = overlap(self.u, gv, self.freq)
+            fv_u = overlap(fv, self.u)
+            u_gv = overlap(self.u, gv)
             # E and F given in eq. 70 and 71 of [1]
             E = np.array([[zeta_v * fv_u, zeta_v * np.sqrt(1 - fv_u * np.conjugate(fv_u))]])
             F = np.array([[xi_v * u_gv, zeta_v * np.sqrt(1 - fv_u * np.conjugate(fv_u))]])
@@ -511,23 +508,21 @@ class SqueezingSystem:
             xi_v1, xi_v2 = xi_v
 
             # Find the ancillary modes
-            fv1_u = overlap(fv1, self.u, self.freq)
+            fv1_u = overlap(fv1, self.u)
             t = lambda omega: ((fv1(omega) - np.conjugate(fv1_u) * self.u(omega))
                                / np.sqrt(1 - fv1_u * np.conjugate(fv1_u)))
-            fv2_u = overlap(fv2, self.u, self.freq)
-            fv2_t = overlap(fv2, t, self.freq)
+            fv2_u = overlap(fv2, self.u)
+            fv2_t = overlap(fv2, t)
             s = lambda omega: ((fv2(omega) - np.conjugate(fv2_u) * self.u(omega) - np.conjugate(fv2_t) * t(omega))
                                / np.sqrt(1 - fv2_u * np.conjugate(fv2_u) - fv2_t * np.conjugate(fv2_t)))
 
             # Compute the overlap between fv1 and fv2 with the input mode and ancillary modes
-            fv1_modes = np.array([fv1_u, overlap(fv1, t, self.freq), overlap(fv1, s, self.freq)])
-            fv2_modes = np.array([fv2_u, fv2_t, overlap(fv2, s, self.freq)])
+            fv1_modes = np.array([fv1_u, overlap(fv1, t), overlap(fv1, s)])
+            fv2_modes = np.array([fv2_u, fv2_t, overlap(fv2, s)])
 
             # Compute the overlap between gv1 and gv2 with the input mode and ancillary modes
-            modes_gv1 = np.array([overlap(self.u, gv1, self.freq), overlap(t, gv1, self.freq),
-                                  overlap(s, gv1, self.freq)])
-            modes_gv2 = np.array([overlap(self.u, gv2, self.freq), overlap(t, gv2, self.freq),
-                                  overlap(s, gv2, self.freq)])
+            modes_gv1 = np.array([overlap(self.u, gv1), overlap(t, gv1), overlap(s, gv1)])
+            modes_gv2 = np.array([overlap(self.u, gv2), overlap(t, gv2), overlap(s, gv2)])
 
             # E and F given in eq. 64 and 65 of [1]
             E = np.block([[zeta_v1 * fv1_modes], [zeta_v2 * fv2_modes]])
@@ -629,7 +624,7 @@ if __name__ == '__main__':
     opo = OpticalParametricOscillator(gamma, xi, Delta)
 
     # Transform the input pulse by F and G
-    zeta_u, xi_u, fu, gu = opo.get_fu_and_gu(omegas, u)
+    zeta_u, xi_u, fu, gu = opo.get_fu_and_gu(u)
 
     # Define a grid for plotting the Wigner function
     xvec = np.linspace(-5, 5, 200)
