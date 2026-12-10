@@ -25,4 +25,4 @@ The rest of the files are legacy files, and may eventually be removed.
 
 [1]: [Parametric amplification of a quantum pulse, Tziperman, Christiansen, Kaminer, and Mølmer, 2024](https://journals.aps.org/pra/abstract/10.1103/PhysRevA.110.053712)
 
-[2]: [Efficient description of parametric amplification of quantum pulses, Christiansen, Mølmer2, and Hubenschmid](https://journals.aps.org/pra/abstract/10.1103/lm14-kzlg)
+[2]: [Efficient description of parametric amplification of quantum pulses, Christiansen, Mølmer, and Hubenschmid, 2026](https://journals.aps.org/pra/abstract/10.1103/lm14-kzlg)
