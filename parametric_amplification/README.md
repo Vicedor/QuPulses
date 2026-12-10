@@ -17,12 +17,12 @@ in the opo.py file.
 
 Some common functionalities are included in the helper_functions.py file.
 
-The creating-CSS-using-OPO.py file includes the code for optimizing a Coherent State Superposition,
-an odd schrödinger cat state, by squeezing a single photon input state in an OPO. This file will
+The heralding-squeezed-fock-state.py file includes the code for the purification by heralding of
+vacuum in the secondary mode for a single photon and cat input state in an OPO. This file will
 generate the data for figure 3 in [2].
 
 The rest of the files are legacy files, and may eventually be removed.
 
 [1]: [Parametric amplification of a quantum pulse, Tziperman, Christiansen, Kaminer, and Mølmer, 2024](https://journals.aps.org/pra/abstract/10.1103/PhysRevA.110.053712)
 
-[2]: link to be inserted
+[2]: [Efficient description of parametric amplification of quantum pulses, Christiansen, Mølmer2, and Hubenschmid](https://journals.aps.org/pra/abstract/10.1103/lm14-kzlg)
