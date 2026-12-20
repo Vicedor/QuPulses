@@ -52,12 +52,15 @@ import util.pulse as p
 from util.quantumsystem import QuantumSystem
 from util.plots import LineOptions
 
+import analytical_solution as anso
+
 from typing import Any, Callable, Union, List, Tuple, Dict
 
 
 # Use eigenvalue decomposition of g1 or Takagi decomposition of f1
 decomp = 'eigval'
 #decomp = 'takagi'
+#decomp = 'early-late'
 
 # Use Brent method or not
 use_brent = False
@@ -68,9 +71,15 @@ do_overwrite = False
 # The files for saving the result
 eigval_file = r'eigval_log_neg_map.pkl'
 takagi_file = r'takagi_log_neg_map.pkl'
+early_late_file = r'early_late_log_neg_map.pkl'
 
-eigval_brent_file = r'eigval_log_neg_map_brent.pkl'
-takagi_brent_file = r'takagi_log_neg_map_brent.pkl'
+#eigval_brent_file = r'eigval_log_neg_map_brent.pkl'
+eigval_brent_file = r'eigval_log_neg_map_brent_combined.pkl'
+#eigval_brent_file = r'eigval_brent_log_neg_map_patch.pkl'
+#takagi_brent_file = r'takagi_log_neg_map_brent.pkl'
+#takagi_brent_file = r'takagi_log_neg_map_brent_cont.pkl'
+takagi_brent_file = r'takagi_log_neg_map_brent_combined16.pkl'
+#takagi_brent_file = r'takagi_log_neg_map_brent_patch.pkl'
 
 # Dimension of the TLS
 D = 2
@@ -88,7 +97,11 @@ gamma = 1
 
 def main():
     # The parameter h which determines Omega and Delta
-    hs = np.linspace(0.1, 1, 10)
+    #hs = np.linspace(1, 0.1, 10)
+    hs = np.array([1, 0.6, 0.3])
+    #hs = np.array([1, 0.95, 0.9, 0.85, 0.8, 0.75, 0.7, 0.65, 0.6, 0.55,
+    #               0.5, 0.45, 0.4, 0.35, 0.3, 0.25, 0.2, 0.15, 0.1, 0.05])
+    #hs = np.array([0.7, 0.75])
 
     for h in hs:
         print(f'calculating h={h}')
@@ -122,6 +135,12 @@ def run_log_neg_map(h: float, overwrite: bool = False):
             file = takagi_brent_file
         else:
             file = takagi_file
+    elif decomp == 'early-late':
+        task_args = (h, run_early_late, get_hilbert_space_takagi)
+        if use_brent:
+            file = ...
+        else:
+            file = early_late_file
     else:
         raise NotImplementedError
 
@@ -133,8 +152,9 @@ def run_log_neg_map(h: float, overwrite: bool = False):
         dic = {}
 
     # If h already exists and overwrite is not toggled, return immediately
-    if h in dic.keys():
-        if not overwrite:
+    keys = dic.keys()
+    for h_ in keys:
+        if np.isclose(h, h_) and not overwrite:
             return
 
     # Run the calculation of the map depending on the chosen method
@@ -175,8 +195,8 @@ def log_neg_map(task_args: Tuple[float, Callable, Callable]) -> Dict:
     """
     # Define the parameters for the map
     h = task_args[0]
-    OmegaRs = np.linspace(0.1, 10, 50)
-    Ts = np.linspace(0.1, 10, 50)
+    OmegaRs = np.linspace(10, 0.1, 50)
+    Ts = np.linspace(10, 0.1, 50)
 
     # A blank array to keep the output
     max_log_negativity = np.zeros((len(OmegaRs), len(Ts)))
@@ -231,22 +251,23 @@ def log_neg_map_brent(task_args):
     """
     # Define the parameters
     h = task_args[0]
-    Ts = np.pi / np.linspace(np.pi / 2.5, np.pi / 10, 50)
+    #OmegaRs = np.linspace(0.1, 10, 50)[3:]
+    OmegaRs = np.linspace(0.1, 10, 50)[18:22]
 
     # Define the logarithmic negativity array
-    max_log_negativity = np.zeros(Ts.shape)
+    max_log_negativity = np.zeros(OmegaRs.shape)
 
     # Define the OmegaRs array which generate the maximum logarithmic negativity
-    OmegaRs = np.zeros(Ts.shape)
+    Ts = np.zeros(OmegaRs.shape)
 
     # Compute the logarithmic negativity and OmegaR pair for each T in parallel
-    combined = qt.parallel_map(calculate_log_negativity_brent, Ts, task_args=task_args, progress_bar='enhanced')
+    combined = qt.parallel_map(calculate_log_negativity_brent, OmegaRs, task_args=task_args, progress_bar='enhanced')
 
     # Separate the OmegaR and logarithmic negativity pair
     for i, val in enumerate(combined):
-        OmegaR, log_negativity = val
+        T, log_negativity = val
         max_log_negativity[i] = log_negativity
-        OmegaRs[i] = OmegaR
+        Ts[i] = T
 
     # Compute the save dictionary with the parameters and maximum logarithmic negativity
     save_dic = {'OmegaRs': OmegaRs, 'Ts': Ts, 'h': h, 'max_log_negativity': max_log_negativity}
@@ -404,6 +425,38 @@ def get_hilbert_space_takagi(T: float, Omega: float) -> Tuple[List[int], int]:
     return Ns_list[0], excitations_list[0]
 
 
+def get_bracket(h, OmegaR) -> Tuple[float, float, float]:
+    """
+    Finds the initial bracket for the Brent optimization routine. The Bracket must contain three parameters for which
+    the first and last gives larger values than the middle.
+
+    The brackets listed here are found to work using trial and error. Adding more brackets to other values of h can
+    be done in a similar way
+
+    Parameters
+    ----------
+    h: float
+        The value of h for the simulation
+    T: float
+        The value of T for the iteration
+
+    Returns
+    -------
+    tuple(float, float, float)
+        A bracket of three parameter values for which the Brent routine returns a minimum value for the parameter
+        in the middle.
+    """
+    Omega = 2 * OmegaR * h / (1 + h ** 2)
+    Delta = OmegaR * (1 - h ** 2) / (1 + h ** 2)
+
+    ana_sol = anso.AnalyticalSolution(gamma)
+    res = ana_sol.find_peak_of_LdagL(Delta, Omega)
+    b = res.x[0]
+    #return 0.6 * b, b, 1.25 * b
+    #return 0.8 * b, b, 1.2 * b
+    return 0.3 * b, 1.3 * b, 1.5 * b
+
+
 def calculate_log_negativity(value: Tuple[float, float], *args) -> float:
     """
     Calculates the logarithmic negativity for the given set of parameters by calling the logneg function which is
@@ -424,7 +477,7 @@ def calculate_log_negativity(value: Tuple[float, float], *args) -> float:
     """
     T, OmegaR = value
     h, correlation_func, hilbert_space_func = args
-    return - logneg(OmegaR, h, T, correlation_func, hilbert_space_func)
+    return - logneg(T, h, OmegaR, correlation_func, hilbert_space_func)
 
 
 def calculate_log_negativity_brent(value: Tuple[float, float], *args)  -> Tuple[float, float]:
@@ -445,17 +498,17 @@ def calculate_log_negativity_brent(value: Tuple[float, float], *args)  -> Tuple[
     tuple[float, float]
         The OmegaR that maximizes the logarithmic negativity, and the maximum logarithmic negativity.
     """
-    h, T = value
-    correlation_func, hilbert_space_func = args
+    OmegaR = value
+    h, correlation_func, hilbert_space_func = args
 
     # Try to do the Brent routine using the minimize_scalar function from SciPy
     try:
-        res = minimize_scalar(logneg, bracket=(0.5*np.pi / T, 1.5 * np.pi / T, 2.5 * np.pi / T),
-                              tol=0.01, options={'maxiter': 20}, args=(h, T, correlation_func, hilbert_space_func))
+        res = minimize_scalar(logneg, bracket=get_bracket(h, OmegaR), tol=1e-4,
+                              options={'maxiter': 20}, args=(h, OmegaR, correlation_func, hilbert_space_func))
     # If the routine fails, due to misplaced bracket or other errors, we catch the error to avoid the whole parallel
     # map failing, but instead return (0, 0) which we can replace later.
     except ValueError:
-        print(f'Value Error at T = {T} and h = {h}')
+        print(f'Value Error at OmegaR = {OmegaR} and h = {h}')
         return 0, 0
 
     # Check if the routine succeeded. If so, return the found values
@@ -466,7 +519,7 @@ def calculate_log_negativity_brent(value: Tuple[float, float], *args)  -> Tuple[
         return 0, 0
 
 
-def logneg(OmegaR: float, *args) -> float:
+def logneg(T: float, *args) -> float:
     """
     Computes the logarithmic negativity for a given OmegaR, T and h parameter set. The logarithmic negativity is found
     by first computing the output modes by calculating the chosen correlation function, and performing the relevant
@@ -476,8 +529,8 @@ def logneg(OmegaR: float, *args) -> float:
 
     Parameters
     ----------
-    OmegaR: float
-        The OmegaR parameter for the given calculation.
+    T: float
+        The T parameter for the given calculation.
     args:
         The h, and T parameters for the calculation, and the chosen correlation function and the function that
         generates the Hilbert space dimensions for the chosen correlation function.
@@ -489,7 +542,7 @@ def logneg(OmegaR: float, *args) -> float:
         since the Brent method finds a minimum, not a maximum.
     """
     # Unpack the args
-    h, T, correlation_func, hilbert_space_func = args
+    h, OmegaR, correlation_func, hilbert_space_func = args
 
     # Compute the Omega and Delta parameters from the effective OmegaR and h
     Omega = 2 * OmegaR * h / (1 + h ** 2)
@@ -535,12 +588,38 @@ def logneg(OmegaR: float, *args) -> float:
 
             # Check that the Hilbert space dimensions were large enough, otherwise state a warning
             expect = result.expect
-            if not (np.isclose(np.real(vals[n]), np.real(expect[1][-1]), atol=atol, rtol=rtol)
-                    and np.isclose(np.real(vals[m]), np.real(expect[2][-1]), atol=atol, rtol=rtol)):
-                Warning(f'The Hilbert space dimensions are not big enough for parameters h = {h}, T = {T}!')
+            if decomp != 'early_late':
+                if not (np.isclose(np.real(vals[n]), np.real(expect[1][-1]), atol=atol, rtol=rtol)
+                        and np.isclose(np.real(vals[m]), np.real(expect[2][-1]), atol=atol, rtol=rtol)):
+                    Warning(f'The Hilbert space dimensions are not big enough for parameters h = {h}, T = {T}!')
 
     # Return the negative of the maximum of the logarithmic negativities, since the optimization routines finds minima
+    #print(OmegaR, T, np.max(logarithmic_negativities))
     return - np.max(logarithmic_negativities)
+
+
+def run_early_late(interferometer: QuantumSystem, n: int, trim=False, plot=False)\
+        -> Tuple[List[List[float]], List[List[np.ndarray]]]:
+    """
+    Calculates the autocorrelation functions on all output channels of an interferometer, to find the pulse modes and
+    content of the pulse mode at each interferometer output
+    :param interferometer: The interferometer to find the output from
+    :param n: The number of most populated orthogonal output modes to produce
+    :param idx: An optional list of indices for which output channels to compute the autocorrelation for
+    :param trim: Whether to trim modes with less than 0.001 photons
+    :param plot: Whether to plot the autocorrelation matrix and the modes and eigenvalues
+    """
+    psi0 = interferometer.psi0
+    times = interferometer.times
+    total_system: nw.Component = interferometer.create_component()
+
+    step_function = np.heaviside(times - times[-1] / 2, 1)
+    vec1 = step_function / np.sqrt(times[-1] / 2)
+    vec2 = np.flip(step_function) / np.sqrt(times[-1] / 2)
+
+    vals_in_arms = [[1, 1]]
+    vecs_in_arms = [[vec1, vec2]]
+    return vals_in_arms, vecs_in_arms
 
 
 class DrivenAtom(QuantumSystem):
@@ -569,7 +648,8 @@ class DrivenAtom(QuantumSystem):
         self.Delta = Delta
         psi0 = qt.basis(D, 0)
         pulses = []
-        super().__init__(psi0, pulses, tlist)
+        options = qt.Options(nsteps=1000000000, store_states=False, store_final_state=True)
+        super().__init__(psi0, pulses, tlist, options=options)
 
     def create_component(self) -> nw.Component:
         """
@@ -653,7 +733,8 @@ class DrivenAtomWithOutput(QuantumSystem):
         self.Omega = Omega
         self.Delta = Delta
         pulses = []
-        super().__init__(psi0, pulses, tlist)
+        options = qt.Options(nsteps=1000000000, store_states=False, store_final_state=True)
+        super().__init__(psi0, pulses, tlist, options=options)
 
     def create_component(self) -> nw.Component:
         """
