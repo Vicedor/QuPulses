@@ -16,7 +16,7 @@ from typing import Callable, List, Any, Tuple, Optional, Union
 
 def autocorrelation(f: Union[qt.Qobj, qt.QobjEvo, Callable[[float, any], qt.Qobj]], psi: qt.Qobj, c_ops: List[qt.Qobj],
                     times: np.ndarray, a_op: Union[qt.Qobj, qt.QobjEvo], b_op: Union[qt.Qobj, qt.QobjEvo],
-                    old_method = False) -> np.ndarray:
+                    old_method = False, options=None) -> np.ndarray:
     """
     Calculates the autocorrelation function (eq. 14 in long Kiilerich) as a matrix of t and t'. The a_op and b_op must
     be time-dependent QobjEvo operators. For non-time dependent operators, use qutips own correlation functions
@@ -58,7 +58,7 @@ def autocorrelation(f: Union[qt.Qobj, qt.QobjEvo, Callable[[float, any], qt.Qobj
 
     else:
         result: qt.solver.Result = integrate_master_equation(f=f, psi=psi, c_ops=c_ops, e_ops=[], times=times,
-                                                             verbose='')
+                                                             verbose='', options=options)
         rhos: np.ndarray = result.states
         autocorr_matrix = np.zeros((len(times), len(times)), dtype=np.complex128)
 
